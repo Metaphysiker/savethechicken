@@ -46,6 +46,20 @@
                 <MudText>Treffpunkte PDF</MudText>
             }
         </MudButton>
+        <MudButton Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Groups"
+                   OnClick="DownloadDriverRoutePlansPdf"
+                   Disabled="@(_isDownloadingDriverPdf || _isSaving || _hasUnsavedChanges || string.IsNullOrWhiteSpace(saveChickenActionDto.DriverRoutePlansJson))"
+                   Class="mr-2">
+            @if (_isDownloadingDriverPdf)
+            {
+                <MudProgressCircular Class="ms-n1" Size="Size.Small" Indeterminate="true" />
+                <MudText Class="ms-2">Wird geladen...</MudText>
+            }
+            else
+            {
+                <MudText>Treffpunkte für Fahrer PDF</MudText>
+            }
+        </MudButton>
         @if (_hasUnsavedChanges)
         {
             <MudText Typo="Typo.caption" Color="Color.Warning" Class="ml-2">
@@ -181,6 +195,7 @@
     private bool _isLoading = false;
     private bool _isSaving = false;
     private bool _isDownloadingPdf = false;
+    private bool _isDownloadingDriverPdf = false;
     private bool _hasUnsavedChanges = false;
     private int _lastLoadedActionId = 0;
     private bool _isDisposed = false;
@@ -841,6 +856,41 @@ _saveChickenActionService.GetFileAsync($"api/SaveChickenAction/{saveChickenActio
         finally
         {
             _isDownloadingPdf = false;
+            StateHasChanged();
+        }
+    }
+
+    private async Task DownloadDriverRoutePlansPdf()
+    {
+        if (saveChickenActionDto == null || saveChickenActionDto.Id == 0)
+            return;
+
+        if (_saveChickenActionService == null)
+            return;
+
+        _isDownloadingDriverPdf = true;
+        StateHasChanged();
+
+        try
+        {
+            var bytes = await
+_saveChickenActionService.GetFileAsync($"api/SaveChickenAction/{saveChickenActionDto.Id}/driver-route-plans-pdf");
+            if (bytes == null || bytes.Length == 0)
+            {
+                Snackbar.Add("PDF konnte nicht geladen werden.", Severity.Error);
+                return;
+            }
+
+            var fileName = "treffpunkte-fahrer.zip";
+            await JS.InvokeVoidAsync("downloadFileFromBytes", fileName, "application/zip", bytes);
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Fehler beim Herunterladen: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            _isDownloadingDriverPdf = false;
             StateHasChanged();
         }
     }

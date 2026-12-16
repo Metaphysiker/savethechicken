@@ -18,6 +18,7 @@ namespace WebApi.Controllers.ControllersImpl
     {
         private readonly GenericModelService<SaveChickenAction, SaveChickenActionSearch> _service;
         private readonly GenericModelService<SaveChickenRequest, SaveChickenRequestSearch> _saveChickenRequestService;
+        private readonly GenericModelService<SaveChickenDriveRequest, SaveChickenDriveRequestSearch> _driverService;
 
         private readonly AutoMapperService _mapper;
 
@@ -25,6 +26,7 @@ namespace WebApi.Controllers.ControllersImpl
         {
             _service = genericModelServiceFactory.Create<SaveChickenAction, SaveChickenActionSearch>();
             _saveChickenRequestService = genericModelServiceFactory.Create<SaveChickenRequest, SaveChickenRequestSearch>();
+            _driverService = genericModelServiceFactory.Create<SaveChickenDriveRequest, SaveChickenDriveRequestSearch>();
             _mapper = mapper;
         }
 
@@ -246,6 +248,136 @@ namespace WebApi.Controllers.ControllersImpl
             byte[] pdfBytes = new MeetingLocationScheduleDocument(model).GeneratePdf();
 
             return File(pdfBytes, "application/pdf", "Treffpunkte.pdf");
+        }
+
+        [HttpGet("{id}/driver-route-plans-pdf")]
+        public async Task<IActionResult> DriverRoutePlansPdf(int id)
+        {
+            var saveChickenAction = await _service.Read(id);
+            if (saveChickenAction == null) return NotFound();
+
+            if (string.IsNullOrWhiteSpace(saveChickenAction.DriverRoutePlansJson))
+                return NotFound("No saved route plans data found.");
+
+            SavedRequestAssignmentsData? savedData;
+            try
+            {
+                savedData = JsonSerializer.Deserialize<SavedRequestAssignmentsData>(saveChickenAction.DriverRoutePlansJson);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"Error loading saved assignments: {ex.Message}");
+                return BadRequest("Could not parse saved route plan data.");
+            }
+
+            if (savedData == null || savedData.MeetingLocations == null || savedData.Assignments == null)
+                return NotFound("No saved assignments data found.");
+
+            var meetingLocations = savedData.MeetingLocations;
+            var assignments = savedData.Assignments;
+
+            var search = new SaveChickenRequestSearch
+            {
+                SaveChickenActionIds = [id],
+                PageSize = 2000
+            };
+            var saveChickenRequests = await _saveChickenRequestService.Search(search, SaveChickenRequestIncludes.Default);
+
+            if (!saveChickenRequests.Data.Any())
+                return NotFound("No requests found for this action.");
+
+            var driverSearch = new SaveChickenDriveRequestSearch
+            {
+                SaveChickenActionIds = [id],
+                PageSize = 2000
+            };
+            var drivers = await _driverService.Search(driverSearch, SaveChickenDriveRequestIncludes.Default);
+
+            var saveChickenRequestsById = saveChickenRequests.Data.ToDictionary(r => r.Id);
+
+            // requestId -> (locationId, order), mirrors the Blazor component's assignment lookup
+            var assignmentsByRequestId = assignments
+                .GroupBy(a => a.RequestId)
+                .ToDictionary(g => g.Key, g => g.First());
+
+            var modelsByDriverId = new Dictionary<int, DriverRoutePlanModel>();
+
+            foreach (var location in meetingLocations.OrderBy(l => l.DateTime))
+            {
+                var assignedRequests = assignmentsByRequestId.Values
+                    .Where(a => a.MeetingLocationId == location.Id)
+                    .OrderBy(a => a.Order)
+                    .Select(a =>
+                    {
+                        saveChickenRequestsById.TryGetValue(a.RequestId, out var request);
+                        return new AssignedRequestEntry
+                        {
+                            ChickenCount = request?.NumberOfChickensToBeSaved ?? 0,
+                            RoosterCount = request?.NumberOfRoostersToBeSaved ?? 0,
+                            Name = $"{request?.Person?.Contact?.FirstName} {request?.Person?.Contact?.LastName}".Trim(),
+                            Phone = request?.Person?.Contact?.PhoneNumber ?? ""
+                        };
+                    })
+                    .ToList();
+
+                foreach (var driverId in location.DriverIds)
+                {
+                    if (!modelsByDriverId.TryGetValue(driverId, out var driverModel))
+                    {
+                        driverModel = new DriverRoutePlanModel();
+                        modelsByDriverId[driverId] = driverModel;
+                    }
+
+                    var dayEntry = driverModel.Days.FirstOrDefault(d => d.Date == location.DateTime.Date);
+                    if (dayEntry == null)
+                    {
+                        dayEntry = new MeetingLocationScheduleDayGroup { Date = location.DateTime.Date };
+                        driverModel.Days.Add(dayEntry);
+                    }
+
+                    var sequenceInDay = dayEntry.Locations.Count + 1;
+                    dayEntry.Locations.Add(new MeetingLocationScheduleEntry
+                    {
+                        SequenceInDay = sequenceInDay,
+                        Name = location.Name,
+                        DateTime = location.DateTime,
+                        AssignedRequests = assignedRequests
+                    });
+                }
+            }
+
+            if (modelsByDriverId.Count == 0)
+                return NotFound("No drivers assigned to meeting locations.");
+
+            using var memoryStream = new MemoryStream();
+
+            using (var zip = new ZipArchive(memoryStream, ZipArchiveMode.Create, true))
+            {
+                foreach (var (driverId, driverModel) in modelsByDriverId)
+                {
+                    var driver = drivers.Data.FirstOrDefault(d => d.Id == driverId);
+                    driverModel.DriverName = driver == null
+                        ? $"Fahrer {driverId}"
+                        : $"{driver.Person?.Contact?.FirstName} {driver.Person?.Contact?.LastName}".Trim();
+
+                    byte[] pdfBytes = new DriverRoutePlanDocument(driverModel).GeneratePdf();
+
+                    var fileName = $"{driverModel.DriverName}_{driverId}.pdf";
+                    foreach (var c in Path.GetInvalidFileNameChars())
+                    {
+                        fileName = fileName.Replace(c, '_');
+                    }
+
+                    var entry = zip.CreateEntry(fileName, CompressionLevel.Optimal);
+                    using var entryStream = entry.Open();
+                    using var pdfStream = new MemoryStream(pdfBytes);
+                    await pdfStream.CopyToAsync(entryStream);
+                }
+            }
+
+            memoryStream.Position = 0;
+            var bytes = memoryStream.ToArray();
+            return File(bytes, "application/zip", "Treffpunkte-Fahrer.zip");
         }
     }
 }
