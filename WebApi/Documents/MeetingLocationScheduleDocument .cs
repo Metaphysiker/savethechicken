@@ -92,6 +92,14 @@ public class MeetingLocationScheduleDocument : IDocument
                     table.Cell().PaddingTop(2).Text(FormatCounts(request));
                     table.Cell().PaddingTop(2).Text(request.Name);
                     table.Cell().PaddingTop(2).Text(request.Phone);
+
+                    if (!string.IsNullOrWhiteSpace(request.Message))
+                    {
+                        table.Cell().ColumnSpan(4).PaddingTop(2).PaddingLeft(10).Text(request.Message)
+                            .Italic()
+                            .FontSize(9)
+                            .FontColor(Colors.Grey.Darken2);
+                    }
                 }
             }
         });

@@ -228,7 +228,8 @@ namespace WebApi.Controllers.ControllersImpl
                                 ChickenCount = request?.NumberOfChickensToBeSaved ?? 0,
                                 RoosterCount = request?.NumberOfRoostersToBeSaved ?? 0,
                                 Name = $"{request?.Person?.Contact?.FirstName} {request?.Person?.Contact?.LastName}".Trim(),
-                                Phone = request?.Person?.Contact?.PhoneNumber ?? ""
+                                Phone = request?.Person?.Contact?.PhoneNumber ?? "",
+                                Message = request?.Message ?? ""
                             };
                         })
                         .ToList();
@@ -315,7 +316,8 @@ namespace WebApi.Controllers.ControllersImpl
                             ChickenCount = request?.NumberOfChickensToBeSaved ?? 0,
                             RoosterCount = request?.NumberOfRoostersToBeSaved ?? 0,
                             Name = $"{request?.Person?.Contact?.FirstName} {request?.Person?.Contact?.LastName}".Trim(),
-                            Phone = request?.Person?.Contact?.PhoneNumber ?? ""
+                            Phone = request?.Person?.Contact?.PhoneNumber ?? "",
+                            Message = request?.Message ?? ""
                         };
                     })
                     .ToList();
