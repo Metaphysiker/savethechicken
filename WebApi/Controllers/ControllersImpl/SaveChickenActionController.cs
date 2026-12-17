@@ -7,6 +7,11 @@ using WebApi.Factories.FactoriesImpl;
 using WebApi.Models.ModelsImpl;
 using WebApi.Services.ServicesImpl;
 using System.IO.Compression;
+using System.Globalization;
+using System.Text;
+using CsvHelper;
+using CsvHelper.Configuration;
+using CsvHelper.Configuration.Attributes;
 using QuestPDF.Fluent;
 using Shared.Classes;
 using System.Text.Json;
@@ -380,6 +385,236 @@ namespace WebApi.Controllers.ControllersImpl
             memoryStream.Position = 0;
             var bytes = memoryStream.ToArray();
             return File(bytes, "application/zip", "Treffpunkte-Fahrer.zip");
+        }
+
+        [HttpGet("{id}/driver-route-plans-csv")]
+        public async Task<IActionResult> DriverRoutePlansCsv(int id)
+        {
+            var saveChickenAction = await _service.Read(id);
+            if (saveChickenAction == null) return NotFound();
+
+            if (string.IsNullOrWhiteSpace(saveChickenAction.DriverRoutePlansJson))
+                return NotFound("No saved route plans data found.");
+
+            SavedRequestAssignmentsData? savedData;
+            try
+            {
+                savedData = JsonSerializer.Deserialize<SavedRequestAssignmentsData>(saveChickenAction.DriverRoutePlansJson);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"Error loading saved assignments: {ex.Message}");
+                return BadRequest("Could not parse saved route plan data.");
+            }
+
+            if (savedData == null || savedData.MeetingLocations == null || savedData.Assignments == null)
+                return NotFound("No saved assignments data found.");
+
+            var meetingLocations = savedData.MeetingLocations;
+            var assignments = savedData.Assignments;
+
+            var search = new SaveChickenRequestSearch
+            {
+                SaveChickenActionIds = [id],
+                PageSize = 2000
+            };
+            var saveChickenRequests = await _saveChickenRequestService.Search(search, SaveChickenRequestIncludes.Default);
+
+            if (!saveChickenRequests.Data.Any())
+                return NotFound("No requests found for this action.");
+
+            var driverSearch = new SaveChickenDriveRequestSearch
+            {
+                SaveChickenActionIds = [id],
+                PageSize = 2000
+            };
+            var drivers = await _driverService.Search(driverSearch, SaveChickenDriveRequestIncludes.Default);
+
+            var saveChickenRequestsById = saveChickenRequests.Data.ToDictionary(r => r.Id);
+
+            var driverNamesById = drivers.Data.ToDictionary(
+                d => d.Id,
+                d => $"{d.Person?.Contact?.FirstName} {d.Person?.Contact?.LastName}".Trim());
+
+            // requestId -> (locationId, order), mirrors the Blazor component's assignment lookup
+            var assignmentsByRequestId = assignments
+                .GroupBy(a => a.RequestId)
+                .ToDictionary(g => g.Key, g => g.First());
+
+            var rowsByDriverId = new Dictionary<int, List<DriverRoutePlanCsvRecord>>();
+            var allRows = new List<DriverRoutePlanCsvRecord>();
+
+            foreach (var location in meetingLocations.OrderBy(l => l.DateTime))
+            {
+                var assignedRequests = assignmentsByRequestId.Values
+                    .Where(a => a.MeetingLocationId == location.Id)
+                    .OrderBy(a => a.Order)
+                    .Select(a =>
+                    {
+                        saveChickenRequestsById.TryGetValue(a.RequestId, out var request);
+                        return new AssignedRequestEntry
+                        {
+                            ChickenCount = request?.NumberOfChickensToBeSaved ?? 0,
+                            RoosterCount = request?.NumberOfRoostersToBeSaved ?? 0,
+                            Name = $"{request?.Person?.Contact?.FirstName} {request?.Person?.Contact?.LastName}".Trim(),
+                            Phone = request?.Person?.Contact?.PhoneNumber ?? "",
+                            Message = request?.Message ?? ""
+                        };
+                    })
+                    .ToList();
+
+                foreach (var driverId in location.DriverIds)
+                {
+                    var driverName = driverNamesById.TryGetValue(driverId, out var name)
+                        ? name
+                        : $"Fahrer {driverId}";
+
+                    if (!rowsByDriverId.TryGetValue(driverId, out var rows))
+                    {
+                        rows = new List<DriverRoutePlanCsvRecord>();
+                        rowsByDriverId[driverId] = rows;
+                    }
+
+                    var dateText = location.DateTime.ToString("dd.MM.yyyy");
+                    var sequenceInDay = rows
+                        .Where(r => r.Date == dateText)
+                        .Select(r => r.SequenceInDay)
+                        .DefaultIfEmpty(0)
+                        .Max() + 1;
+
+                    if (assignedRequests.Count == 0)
+                    {
+                        AddDriverRoutePlanCsvRow(rows, allRows, driverName, dateText,
+                            location.DateTime, sequenceInDay, location.Name,
+                            0, 0, "", "", "");
+                    }
+                    else
+                    {
+                        foreach (var request in assignedRequests)
+                        {
+                            AddDriverRoutePlanCsvRow(rows, allRows, driverName, dateText,
+                                location.DateTime, sequenceInDay, location.Name,
+                                request.ChickenCount, request.RoosterCount,
+                                request.Name, request.Phone, request.Message);
+                        }
+                    }
+                }
+            }
+
+            if (rowsByDriverId.Count == 0)
+                return NotFound("No drivers assigned to meeting locations.");
+
+            using var memoryStream = new MemoryStream();
+
+            using (var zip = new ZipArchive(memoryStream, ZipArchiveMode.Create, true))
+            {
+                foreach (var (driverId, rows) in rowsByDriverId)
+                {
+                    var fileName = driverNamesById.TryGetValue(driverId, out var driverName)
+                        ? $"{driverName}_{driverId}.csv"
+                        : $"Fahrer_{driverId}.csv";
+                    foreach (var c in Path.GetInvalidFileNameChars())
+                    {
+                        fileName = fileName.Replace(c, '_');
+                    }
+
+                    var entry = zip.CreateEntry(fileName, CompressionLevel.Optimal);
+                    using var entryStream = entry.Open();
+                    var csvBytes = WriteDriverRoutePlanCsv(rows);
+                    await entryStream.WriteAsync(csvBytes);
+                }
+
+                var allEntry = zip.CreateEntry("Alle-Daten.csv", CompressionLevel.Optimal);
+                using var allEntryStream = allEntry.Open();
+                var allCsvBytes = WriteDriverRoutePlanCsv(allRows);
+                await allEntryStream.WriteAsync(allCsvBytes);
+            }
+
+            memoryStream.Position = 0;
+            var bytes = memoryStream.ToArray();
+            return File(bytes, "application/zip", "Treffpunkte-Fahrer-CSV.zip");
+        }
+
+        private static void AddDriverRoutePlanCsvRow(
+            List<DriverRoutePlanCsvRecord> driverRows,
+            List<DriverRoutePlanCsvRecord> allRows,
+            string driverName,
+            string dateText,
+            DateTime locationDateTime,
+            int sequenceInDay,
+            string meetingLocationName,
+            int chickenCount,
+            int roosterCount,
+            string requestName,
+            string phone,
+            string message)
+        {
+            var row = new DriverRoutePlanCsvRecord
+            {
+                DriverName = driverName,
+                Date = dateText,
+                Time = locationDateTime.ToString("HH:mm"),
+                SequenceInDay = sequenceInDay,
+                MeetingLocation = meetingLocationName,
+                ChickenCount = chickenCount,
+                RoosterCount = roosterCount,
+                RequestName = requestName,
+                Phone = phone,
+                Message = message
+            };
+
+            driverRows.Add(row);
+            allRows.Add(row);
+        }
+
+        private static byte[] WriteDriverRoutePlanCsv(IEnumerable<DriverRoutePlanCsvRecord> records)
+        {
+            var config = new CsvConfiguration(CultureInfo.InvariantCulture)
+            {
+                Delimiter = ";"
+            };
+
+            using var memoryStream = new MemoryStream();
+            using (var writer = new StreamWriter(memoryStream, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true), leaveOpen: true))
+            using (var csv = new CsvWriter(writer, config))
+            {
+                csv.WriteRecords(records);
+            }
+
+            return memoryStream.ToArray();
+        }
+
+        private sealed class DriverRoutePlanCsvRecord
+        {
+            [Name("Fahrer")]
+            public string DriverName { get; set; } = "";
+
+            [Name("Datum")]
+            public string Date { get; set; } = "";
+
+            [Name("Uhrzeit")]
+            public string Time { get; set; } = "";
+
+            [Name("Reihenfolge")]
+            public int SequenceInDay { get; set; }
+
+            [Name("Treffpunkt")]
+            public string MeetingLocation { get; set; } = "";
+
+            [Name("Hühner")]
+            public int ChickenCount { get; set; }
+
+            [Name("Hähne")]
+            public int RoosterCount { get; set; }
+
+            [Name("Name")]
+            public string RequestName { get; set; } = "";
+
+            [Name("Telefon")]
+            public string Phone { get; set; } = "";
+
+            [Name("Nachricht")]
+            public string Message { get; set; } = "";
         }
     }
 }
