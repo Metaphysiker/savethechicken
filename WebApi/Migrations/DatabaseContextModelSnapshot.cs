@@ -351,9 +351,6 @@ namespace WebApi.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
-                    b.Property<int?>("SaveChickenActionId")
-                        .HasColumnType("integer");
-
                     b.Property<NpgsqlTsVector>("SearchVector")
                         .IsRequired()
                         .ValueGeneratedOnAddOrUpdate()
@@ -375,13 +372,49 @@ namespace WebApi.Migrations
                     b.HasIndex("ContactId")
                         .IsUnique();
 
-                    b.HasIndex("SaveChickenActionId");
-
                     b.HasIndex("SearchVector");
 
                     NpgsqlIndexBuilderExtensions.HasMethod(b.HasIndex("SearchVector"), "GIN");
 
                     b.ToTable("Farms");
+                });
+
+            modelBuilder.Entity("WebApi.Models.ModelsImpl.NewsletterSendLog", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Email")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Error")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Subject")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Email")
+                        .IsUnique();
+
+                    b.ToTable("NewsletterSendLogs");
                 });
 
             modelBuilder.Entity("WebApi.Models.ModelsImpl.Person", b =>
@@ -782,16 +815,9 @@ namespace WebApi.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
-                    b.HasOne("WebApi.Models.ModelsImpl.SaveChickenAction", "SaveChickenAction")
-                        .WithMany("Farms")
-                        .HasForeignKey("SaveChickenActionId")
-                        .OnDelete(DeleteBehavior.SetNull);
-
                     b.Navigation("Address");
 
                     b.Navigation("Contact");
-
-                    b.Navigation("SaveChickenAction");
                 });
 
             modelBuilder.Entity("WebApi.Models.ModelsImpl.Person", b =>
@@ -919,8 +945,6 @@ namespace WebApi.Migrations
 
             modelBuilder.Entity("WebApi.Models.ModelsImpl.SaveChickenAction", b =>
                 {
-                    b.Navigation("Farms");
-
                     b.Navigation("SaveChickenActionFarms");
 
                     b.Navigation("SaveChickenDriveRequests");

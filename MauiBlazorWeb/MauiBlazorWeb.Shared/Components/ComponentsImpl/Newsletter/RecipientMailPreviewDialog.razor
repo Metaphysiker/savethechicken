@@ -1,0 +1,89 @@
+@inherits MudComponentBase
+
+<MudDialog>
+    <DialogContent>
+        <MudText Typo="Typo.caption" Color="Color.Primary" Class="mb-2">
+            An: @Email &ndash; so sieht diese Person die E-Mail.
+        </MudText>
+        <MudText Typo="Typo.subtitle2" Class="mb-2"><strong>@PersonalizedSubject</strong></MudText>
+        <div class="newsletter-mail-preview">
+            @((MarkupString)PersonalizedBody)
+        </div>
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="Close">Schliessen</MudButton>
+    </DialogActions>
+</MudDialog>
+
+<style>
+    .newsletter-mail-preview {
+        border: 1px solid var(--mud-palette-lines-default);
+        border-radius: 4px;
+        padding: 12px;
+        max-height: 400px;
+        overflow-y: auto;
+        background-color: white;
+        color: black;
+    }
+</style>
+
+@code {
+    [CascadingParameter] IMudDialogInstance? MudDialog { get; set; }
+
+    [Parameter] public string FirstName { get; set; } = string.Empty;
+    [Parameter] public string LastName { get; set; } = string.Empty;
+    [Parameter] public string Email { get; set; } = string.Empty;
+
+    /// <summary>Subject with {name}/{anrede} placeholders still in place.</summary>
+    [Parameter] public string SubjectTemplate { get; set; } = string.Empty;
+
+    /// <summary>Body with {name}/{anrede} placeholders still in place (link already resolved).</summary>
+    [Parameter] public string BodyTemplate { get; set; } = string.Empty;
+
+    [Parameter] public string GenericName { get; set; } = string.Empty;
+
+    private string DisplayName
+    {
+        get
+        {
+            var name = $"{FirstName} {LastName}".Trim();
+            return string.IsNullOrWhiteSpace(name)
+                ? (string.IsNullOrWhiteSpace(GenericName) ? "Rettungs-Community" : GenericName)
+                : name;
+        }
+    }
+
+    private string Salutation
+    {
+        get
+        {
+            var name = $"{FirstName} {LastName}".Trim();
+            return string.IsNullOrWhiteSpace(name)
+                ? "Liebe Hühnerfreundinnen und Hühnerfreunde"
+                : $"Liebe/r {name}";
+        }
+    }
+
+    private string PersonalizedSubject => ApplyPlaceholders(SubjectTemplate);
+
+    private string PersonalizedBody => ApplyPlaceholders(BodyTemplate);
+
+    private string ApplyPlaceholders(string text)
+    {
+        text = ReplacePlaceholder(text, "{anrede}", Salutation);
+        text = ReplacePlaceholder(text, "{name}", DisplayName);
+        return text;
+    }
+
+    private static string ReplacePlaceholder(string text, string placeholder, string value)
+    {
+        if (string.IsNullOrEmpty(text) || !text.Contains(placeholder, StringComparison.OrdinalIgnoreCase))
+        {
+            return text ?? string.Empty;
+        }
+
+        return text.Replace(placeholder, System.Net.WebUtility.HtmlEncode(value), StringComparison.OrdinalIgnoreCase);
+    }
+
+    private void Close() => MudDialog?.Close();
+}

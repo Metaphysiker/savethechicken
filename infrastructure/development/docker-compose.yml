@@ -8,6 +8,8 @@ services:
       - "${PORT_WEBAPI}:8080"
     env_file:
       - .env
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Development
     depends_on:
       postgres:
         condition: service_healthy

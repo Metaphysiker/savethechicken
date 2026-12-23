@@ -15,6 +15,7 @@ public class DatabaseContext : IdentityDbContext<IdentityUser>
     public DbSet<StoredFile> Files { get; set; }
     public DbSet<Person> Persons { get; set; }
     public DbSet<SaveChickenDriveRequest> SaveChickenDriveRequests { get; set; }
+    public DbSet<NewsletterSendLog> NewsletterSendLogs { get; set; }
 
     protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
     {
@@ -253,6 +254,11 @@ public class DatabaseContext : IdentityDbContext<IdentityUser>
                 .WithMany(f => f.SaveChickenActionFarms)
                 .HasForeignKey(saf => saf.FarmId)
                 .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<NewsletterSendLog>(entity =>
+        {
+            entity.HasIndex(n => n.Email).IsUnique();
         });
 
         base.OnModelCreating(modelBuilder);

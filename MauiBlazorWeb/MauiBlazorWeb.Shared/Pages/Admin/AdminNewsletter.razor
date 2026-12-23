@@ -1,0 +1,623 @@
+@page "/admin/newsletter"
+@using System.Net.Http.Json
+@using MauiBlazorWeb.Shared.Components.ComponentsImpl
+@using MauiBlazorWeb.Shared.Components.ComponentsImpl.Newsletter
+@inject HttpClient Http
+@inject ISnackbar Snackbar
+@inject IDialogService DialogService
+
+<PageTitle>Newsletter</PageTitle>
+
+<MudContainer MaxWidth="MaxWidth.ExtraLarge" Class="mt-4">
+    <MudText Typo="Typo.h3" Class="mb-4">Newsletter</MudText>
+
+    <MudAlert Severity="Severity.Info" Dense="true" Class="my-4">
+        Empf&auml;nger: alle Personen, die eine Huhn-Rettung oder eine Fahrer-Anfrage gestellt haben (keine Betriebe).
+        Verwende <code>@("{anrede}")</code> f&uuml;r die pers&ouml;nliche Anrede (Liebe/r Vorname Nachname, sonst
+        "Liebe H&uuml;hnerfreundinnen und H&uuml;hnerfreunde"), <code>@("{name}")</code> f&uuml;r den Namen
+        und <code>@("{link}")</code> f&uuml;r den Link.
+    </MudAlert>
+
+    <MudGrid>
+        <MudItem xs="12" md="7">
+            <MudPaper Class="pa-4" Elevation="2">
+                <MudTextField @bind-Value="Subject" Label="Betreff" Variant="Variant.Outlined" Class="mb-3" />
+                <MudTextField @bind-Value="Body" Label="Inhalt (HTML erlaubt)" Variant="Variant.Outlined"
+                              Lines="12" Class="mb-3" />
+
+                <MudGrid Class="mb-3">
+                    <MudItem xs="12" md="7">
+                        <MudTextField @bind-Value="GenericName" Label="Generischer Name (falls kein Name gespeichert)"
+                                      Variant="Variant.Outlined" />
+                    </MudItem>
+                </MudGrid>
+
+                <MudText Typo="Typo.subtitle2" Class="mb-2">Link</MudText>
+                <MudGrid Class="mb-2">
+                    <MudItem xs="12" md="7">
+                        <MudTextField @bind-Value="LinkUrl" Label="URL (https://...)" Variant="Variant.Outlined" />
+                    </MudItem>
+                    <MudItem xs="12" md="5">
+                        <MudTextField @bind-Value="LinkText" Label="Linktext" Variant="Variant.Outlined" />
+                    </MudItem>
+                </MudGrid>
+                <MudButton Variant="Variant.Outlined" OnClick="InsertLinkAtEnd" Class="mb-3"
+                           Disabled="@string.IsNullOrWhiteSpace(LinkUrl)">
+                    Link am Ende einf&uuml;gen
+                </MudButton>
+
+                <MudDivider Class="my-3" />
+
+                <MudText Typo="Typo.subtitle2" Class="mb-2">Test-E-Mail</MudText>
+                <MudGrid>
+                    <MudItem xs="12" md="8">
+                        <MudTextField @bind-Value="TestEmailAddress" Label="Test-Adresse" Variant="Variant.Outlined" />
+                    </MudItem>
+                    <MudItem xs="12" md="4">
+                        <MudButton Variant="Variant.Outlined" Color="Color.Primary" FullWidth="true"
+                                   OnClick="SendTestEmailAsync" Disabled="@(IsSendingTest || IsSending)">
+                            @(IsSendingTest ? "Wird gesendet..." : "Test senden")
+                        </MudButton>
+                    </MudItem>
+                </MudGrid>
+
+                <MudDivider Class="my-3" />
+
+                @if (IsSending)
+                {
+                    <MudButton Variant="Variant.Filled" Color="Color.Warning" FullWidth="true" OnClick="PauseSending">
+                        Pause &ndash; Senden anhalten
+                    </MudButton>
+                }
+                else
+                {
+                    <MudButton Variant="Variant.Filled" Color="Color.Error" FullWidth="true"
+                               OnClick="StartSendingAsync" Disabled="@(!UnsentRecipients.Any())">
+                        @GetStartButtonText()
+                    </MudButton>
+                }
+
+                @if (IsSending || SentCount > 0 || FailedCount > 0)
+                {
+                    <div class="mt-3">
+                        <MudProgressLinear Value="@ProgressPercent" Color="Color.Primary" Class="mb-2" />
+                        <MudText Typo="Typo.caption">
+                            @SentCount gesendet, @FailedCount fehlgeschlagen, @PendingCount offen (@Recipients.Count gesamt)
+                        </MudText>
+                    </div>
+                }
+
+                @if (IsSending)
+                {
+                    <MudText Typo="Typo.caption" Class="mt-1">
+                        Aktuell: @CurrentEmail
+                    </MudText>
+                }
+
+                <MudButton Variant="Variant.Text" Color="Color.Tertiary" Class="mt-3"
+                           OnClick="ResetStatusAsync" Disabled="@IsSending">
+                    Sendestatus zur&uuml;cksetzen (neue Kampagne)
+                </MudButton>
+            </MudPaper>
+        </MudItem>
+
+        <MudItem xs="12" md="5">
+            <MudPaper Class="pa-4" Elevation="2">
+                <MudText Typo="Typo.h6" Class="mb-2">Vorschau</MudText>
+                <MudText Typo="Typo.subtitle2" Class="mb-2"><strong>@Subject</strong></MudText>
+                <div class="newsletter-preview">
+                    @((MarkupString)GetPreviewBody())
+                </div>
+
+                <MudDivider Class="my-3" />
+
+                <MudText Typo="Typo.subtitle2" Class="mb-2">
+                    Empf&auml;nger (@Recipients.Count) &ndash; @SentCount gesendet, @FailedCount fehlgeschlagen
+                </MudText>
+                @if (IsLoading)
+                {
+                    <MudProgressCircular Indeterminate="true" Size="Size.Small" />
+                }
+                else
+                {
+                    <div class="newsletter-recipients">
+                        @foreach (var recipient in Recipients)
+                        {
+                            <div class="newsletter-recipient-row" @onclick="() => OpenRecipientPreview(recipient)">
+                                <MudText Typo="Typo.caption" Class="newsletter-recipient-name">
+                                    @recipient.FirstName @recipient.LastName &lt;@recipient.Email&gt;
+                                    @if (recipient.HasSaveChickenRequest && recipient.HasSaveChickenDriveRequest)
+                                    {
+                                        <em>(Huhn + Fahrer)</em>
+                                    }
+                                    else if (recipient.HasSaveChickenRequest)
+                                    {
+                                        <em>(Huhn)</em>
+                                    }
+                                    else
+                                    {
+                                        <em>(Fahrer)</em>
+                                    }
+                                </MudText>
+                                @if (recipient.SendState == "Sent")
+                                {
+                                    <MudChip T="string" Size="Size.Small" Color="Color.Success" Style="height: 20px;">Gesendet</MudChip>
+                                }
+                                else if (recipient.SendState == "Failed")
+                                {
+                                    <MudChip T="string" Size="Size.Small" Color="Color.Error" Style="height: 20px;">Fehlgeschlagen</MudChip>
+                                }
+                            </div>
+                            @if (recipient.SendState == "Failed" && !string.IsNullOrEmpty(recipient.Error))
+                            {
+                                <MudText Typo="Typo.caption" Color="Color.Error" Class="ml-4 mb-2">@recipient.Error</MudText>
+                            }
+                        }
+                    </div>
+                }
+            </MudPaper>
+        </MudItem>
+    </MudGrid>
+</MudContainer>
+
+<style>
+    .newsletter-preview {
+        border: 1px solid var(--mud-palette-lines-default);
+        border-radius: 4px;
+        padding: 12px;
+        max-height: 400px;
+        overflow-y: auto;
+        background-color: white;
+        color: black;
+    }
+
+    .newsletter-recipients {
+        max-height: 400px;
+        overflow-y: auto;
+    }
+
+    .newsletter-recipient-row {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 8px;
+        cursor: pointer;
+        border-radius: 4px;
+        padding: 2px 4px;
+    }
+
+        .newsletter-recipient-row:hover {
+            background-color: var(--mud-palette-action-default-hover);
+        }
+
+    .newsletter-recipient-name {
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+</style>
+
+@code {
+    private const int BatchSize = 10;
+
+    private string Subject { get; set; } = string.Empty;
+    private string Body { get; set; } = string.Empty;
+    private string GenericName { get; set; } = "Rettungs-Community";
+    private string LinkUrl { get; set; } = string.Empty;
+    private string LinkText { get; set; } = "Mehr erfahren";
+    private string TestEmailAddress { get; set; } = string.Empty;
+
+    private List<NewsletterRecipient> Recipients { get; set; } = new();
+    private bool IsLoading { get; set; } = true;
+    private bool IsSending { get; set; }
+    private bool IsSendingTest { get; set; }
+    private bool PauseRequested { get; set; }
+    private string CurrentEmail { get; set; } = string.Empty;
+
+    private int SentCount => Recipients.Count(r => r.SendState == "Sent");
+    private int FailedCount => Recipients.Count(r => r.SendState == "Failed");
+    private int PendingCount => Recipients.Count - SentCount - FailedCount;
+    private int ProgressPercent => Recipients.Count == 0 ? 0 : (SentCount + FailedCount) * 100 / Recipients.Count;
+    private List<NewsletterRecipient> UnsentRecipients => Recipients.Where(r => r.SendState != "Sent").ToList();
+
+    private string GetStartButtonText()
+    {
+        if (SentCount > 0 || FailedCount > 0)
+        {
+            return $"Senden fortsetzen ({UnsentRecipients.Count} offen)";
+        }
+        return $"An alle senden ({UnsentRecipients.Count} Empfänger)";
+    }
+
+    private class NewsletterRecipient
+    {
+        public string Email { get; set; } = string.Empty;
+        public string FirstName { get; set; } = string.Empty;
+        public string LastName { get; set; } = string.Empty;
+        public bool HasSaveChickenRequest { get; set; }
+        public bool HasSaveChickenDriveRequest { get; set; }
+        public string SendState { get; set; } = "Pending";
+        public string Error { get; set; } = string.Empty;
+    }
+
+    private class NewsletterRecipientDto
+    {
+        public string Email { get; set; } = string.Empty;
+        public string FirstName { get; set; } = string.Empty;
+        public string LastName { get; set; } = string.Empty;
+        public bool HasSaveChickenRequest { get; set; }
+        public bool HasSaveChickenDriveRequest { get; set; }
+    }
+
+    private class NewsletterSendStatusDto
+    {
+        public string Email { get; set; } = string.Empty;
+        public string Status { get; set; } = string.Empty;
+        public string Error { get; set; } = string.Empty;
+        public DateTime UpdatedAt { get; set; }
+        public string Subject { get; set; } = string.Empty;
+    }
+
+    private class NewsletterSendBatchRequest
+    {
+        public string Subject { get; set; } = string.Empty;
+        public string Body { get; set; } = string.Empty;
+        public List<string> Emails { get; set; } = new();
+        public string GenericName { get; set; } = string.Empty;
+    }
+
+    private class NewsletterSendBatchResponse
+    {
+        public List<NewsletterSendResultDto> Results { get; set; } = new();
+    }
+
+    private class NewsletterSendResultDto
+    {
+        public string Email { get; set; } = string.Empty;
+        public bool Success { get; set; }
+        public string Error { get; set; } = string.Empty;
+    }
+
+    private class NewsletterTestSendRequest
+    {
+        public string Subject { get; set; } = string.Empty;
+        public string Body { get; set; } = string.Empty;
+        public string TestEmailAddress { get; set; } = string.Empty;
+        public string GenericName { get; set; } = string.Empty;
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            var recipientsTask = Http.GetFromJsonAsync<List<NewsletterRecipientDto>>("api/Newsletter/recipients");
+            var statusTask = Http.GetFromJsonAsync<List<NewsletterSendStatusDto>>("api/Newsletter/status");
+            await Task.WhenAll(recipientsTask, statusTask);
+
+            var statusByEmail = (statusTask.Result ?? new()).GroupBy(s => s.Email.ToLowerInvariant())
+                .ToDictionary(g => g.Key, g => g.First());
+
+            Recipients = (recipientsTask.Result ?? new()).Select(r =>
+            {
+                statusByEmail.TryGetValue(r.Email.ToLowerInvariant(), out var status);
+                return new NewsletterRecipient
+                {
+                    Email = r.Email,
+                    FirstName = r.FirstName,
+                    LastName = r.LastName,
+                    HasSaveChickenRequest = r.HasSaveChickenRequest,
+                    HasSaveChickenDriveRequest = r.HasSaveChickenDriveRequest,
+                    SendState = status?.Status ?? "Pending",
+                    Error = status?.Error ?? string.Empty
+                };
+            }).ToList();
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Empfänger konnten nicht geladen werden: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            IsLoading = false;
+        }
+    }
+
+    private string GetFinalBody()
+    {
+        var body = Body ?? string.Empty;
+
+        if (!string.IsNullOrWhiteSpace(LinkUrl))
+        {
+            var anchor = $"<a href=\"{System.Net.WebUtility.HtmlEncode(LinkUrl)}\">{System.Net.WebUtility.HtmlEncode(string.IsNullOrWhiteSpace(LinkText) ? LinkUrl : LinkText)}</a>";
+            if (body.Contains("{link}", StringComparison.OrdinalIgnoreCase))
+            {
+                body = body.Replace("{link}", anchor, StringComparison.OrdinalIgnoreCase);
+            }
+            else
+            {
+                body += $"<p>{anchor}</p>";
+            }
+        }
+
+        // {name} stays in place: the server replaces it per recipient.
+        return body;
+    }
+
+    private string GetPreviewBody()
+    {
+        // Preview shows what a recipient without a stored name gets.
+        var genericName = string.IsNullOrWhiteSpace(GenericName) ? "Rettungs-Community" : GenericName;
+        var body = ReplacePlaceholder(GetFinalBody(), "{anrede}", "Liebe Hühnerfreundinnen und Hühnerfreunde");
+        return ReplacePlaceholder(body, "{name}", genericName);
+    }
+
+    private void OpenRecipientPreview(NewsletterRecipient recipient)
+    {
+        var displayName = GetDisplayName(recipient.FirstName, recipient.LastName);
+        var parameters = new DialogParameters
+        {
+            { "FirstName", recipient.FirstName },
+            { "LastName", recipient.LastName },
+            { "Email", recipient.Email },
+            { "SubjectTemplate", Subject },
+            { "BodyTemplate", GetFinalBody() },
+            { "GenericName", GenericName }
+        };
+        var options = new DialogOptions { CloseButton = true, MaxWidth = MaxWidth.Medium, FullWidth = true };
+        _ = DialogService.ShowAsync<RecipientMailPreviewDialog>($"E-Mail-Vorschau: {displayName}", parameters, options);
+    }
+
+    private string GetDisplayName(string firstName, string lastName)
+    {
+        var name = $"{firstName} {lastName}".Trim();
+        return string.IsNullOrWhiteSpace(name)
+            ? (string.IsNullOrWhiteSpace(GenericName) ? "Rettungs-Community" : GenericName)
+            : name;
+    }
+
+    private static string ReplacePlaceholder(string text, string placeholder, string value)
+    {
+        if (string.IsNullOrEmpty(text) || !text.Contains(placeholder, StringComparison.OrdinalIgnoreCase))
+        {
+            return text ?? string.Empty;
+        }
+
+        return text.Replace(placeholder, System.Net.WebUtility.HtmlEncode(value), StringComparison.OrdinalIgnoreCase);
+    }
+
+    private void InsertLinkAtEnd()
+    {
+        var anchor = $"<a href=\"{LinkUrl}\">{(string.IsNullOrWhiteSpace(LinkText) ? LinkUrl : LinkText)}</a>";
+        Body = string.IsNullOrWhiteSpace(Body) ? anchor : $"{Body}<p>{anchor}</p>";
+    }
+
+    private async Task SendTestEmailAsync()
+    {
+        if (string.IsNullOrWhiteSpace(Subject) || string.IsNullOrWhiteSpace(Body))
+        {
+            Snackbar.Add("Betreff und Inhalt sind erforderlich.", Severity.Warning);
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(TestEmailAddress))
+        {
+            Snackbar.Add("Bitte eine Test-Adresse angeben.", Severity.Warning);
+            return;
+        }
+
+        IsSendingTest = true;
+        try
+        {
+            var response = await Http.PostAsJsonAsync("api/Newsletter/send-test", new NewsletterTestSendRequest
+            {
+                Subject = Subject,
+                Body = GetFinalBody(),
+                TestEmailAddress = TestEmailAddress,
+                GenericName = GenericName
+            });
+
+            var result = await response.Content.ReadFromJsonAsync<NewsletterSendBatchResponse>();
+            var sendResult = result?.Results.FirstOrDefault();
+
+            if (response.IsSuccessStatusCode && sendResult is { Success: true })
+            {
+                Snackbar.Add($"Test-E-Mail an {TestEmailAddress} gesendet.", Severity.Success);
+            }
+            else if (sendResult is { Success: false })
+            {
+                Snackbar.Add($"Test-E-Mail fehlgeschlagen: {sendResult.Error}", Severity.Error);
+            }
+            else
+            {
+                Snackbar.Add($"Test-E-Mail fehlgeschlagen ({(int)response.StatusCode}).", Severity.Error);
+            }
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Test-E-Mail fehlgeschlagen: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            IsSendingTest = false;
+        }
+    }
+
+    private async Task StartSendingAsync()
+    {
+        if (string.IsNullOrWhiteSpace(Subject) || string.IsNullOrWhiteSpace(Body))
+        {
+            Snackbar.Add("Betreff und Inhalt sind erforderlich.", Severity.Warning);
+            return;
+        }
+
+        if (!UnsentRecipients.Any())
+        {
+            Snackbar.Add("Keine offenen Empfänger.", Severity.Warning);
+            return;
+        }
+
+        if (SentCount == 0 && FailedCount == 0)
+        {
+            var parameters = new DialogParameters
+            {
+                { "ContentText", $"Newsletter an {UnsentRecipients.Count} Empfänger senden? Jede E-Mail wird einzeln mit Pause versendet; bei Problemen kann fortgesetzt werden." },
+                { "ConfirmText", "Senden" },
+                { "CancelText", "Abbrechen" }
+            };
+            var options = new DialogOptions { CloseButton = true, MaxWidth = MaxWidth.Small, FullWidth = true };
+            var dialogRef = await DialogService.ShowAsync<ConfirmationDialog>("Newsletter senden", parameters, options);
+            var dialogResult = await dialogRef.Result;
+
+            if (dialogResult is null || dialogResult.Canceled)
+            {
+                return;
+            }
+        }
+
+        PauseRequested = false;
+        IsSending = true;
+
+        try
+        {
+            var targets = Recipients.Where(r => r.SendState != "Sent").ToList();
+            var batch = new List<string>();
+
+            for (var i = 0; i < targets.Count; i++)
+            {
+                CurrentEmail = targets[i].Email;
+                batch.Add(targets[i].Email);
+
+                if (batch.Count < BatchSize && i < targets.Count - 1)
+                {
+                    continue;
+                }
+
+                await SendBatchAsync(batch);
+                batch = new List<string>();
+
+                if (PauseRequested)
+                {
+                    Snackbar.Add("Senden pausiert. Fortsetzen jederzeit möglich.", Severity.Info);
+                    return;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Fehler beim Senden: {ex.Message}. Bereits gesendete E-Mails bleiben erhalten, das Senden kann fortgesetzt werden.", Severity.Error);
+        }
+        finally
+        {
+            IsSending = false;
+            PauseRequested = false;
+            CurrentEmail = string.Empty;
+            await ReloadStatusAsync();
+
+            if (FailedCount > 0)
+            {
+                Snackbar.Add($"Fertig: {SentCount} gesendet, {FailedCount} fehlgeschlagen. Fehlgeschlagene können erneut gesendet werden.", Severity.Warning);
+            }
+            else
+            {
+                Snackbar.Add($"Fertig: {SentCount} von {Recipients.Count} E-Mails gesendet.", Severity.Success);
+            }
+        }
+    }
+
+    private async Task SendBatchAsync(List<string> emails)
+    {
+        var response = await Http.PostAsJsonAsync("api/Newsletter/send-batch", new NewsletterSendBatchRequest
+        {
+            Subject = Subject,
+            Body = GetFinalBody(),
+            Emails = emails,
+            GenericName = GenericName
+        });
+
+        response.EnsureSuccessStatusCode();
+
+        var result = await response.Content.ReadFromJsonAsync<NewsletterSendBatchResponse>();
+        if (result == null)
+        {
+            return;
+        }
+
+        foreach (var sendResult in result.Results)
+        {
+            var recipient = Recipients.FirstOrDefault(r => r.Email.Equals(sendResult.Email, StringComparison.OrdinalIgnoreCase));
+            if (recipient == null)
+            {
+                continue;
+            }
+
+            recipient.SendState = sendResult.Success ? "Sent" : "Failed";
+            recipient.Error = sendResult.Error;
+        }
+
+        StateHasChanged();
+    }
+
+    private void PauseSending()
+    {
+        PauseRequested = true;
+    }
+
+    private async Task ReloadStatusAsync()
+    {
+        try
+        {
+            var status = await Http.GetFromJsonAsync<List<NewsletterSendStatusDto>>("api/Newsletter/status") ?? new();
+            var statusByEmail = status.GroupBy(s => s.Email.ToLowerInvariant())
+                .ToDictionary(g => g.Key, g => g.First());
+
+            foreach (var recipient in Recipients)
+            {
+                if (statusByEmail.TryGetValue(recipient.Email.ToLowerInvariant(), out var s))
+                {
+                    recipient.SendState = s.Status;
+                    recipient.Error = s.Error;
+                }
+            }
+        }
+        catch
+        {
+            // Keep the state we already tracked client-side.
+        }
+    }
+
+    private async Task ResetStatusAsync()
+    {
+        var parameters = new DialogParameters
+        {
+            { "ContentText", "Sendestatus zurücksetzen? Alle 'gesendet'-Markierungen gehen verloren; beim nächsten Senden erhält jeder Empfänger die E-Mail erneut." },
+            { "ConfirmText", "Zurücksetzen" },
+            { "CancelText", "Abbrechen" }
+        };
+        var options = new DialogOptions { CloseButton = true, MaxWidth = MaxWidth.Small, FullWidth = true };
+        var dialogRef = await DialogService.ShowAsync<ConfirmationDialog>("Status zurücksetzen", parameters, options);
+        var dialogResult = await dialogRef.Result;
+
+        if (dialogResult is null || dialogResult.Canceled)
+        {
+            return;
+        }
+
+        try
+        {
+            var response = await Http.DeleteAsync("api/Newsletter/status");
+            response.EnsureSuccessStatusCode();
+
+            foreach (var recipient in Recipients)
+            {
+                recipient.SendState = "Pending";
+                recipient.Error = string.Empty;
+            }
+
+            Snackbar.Add("Sendestatus zurückgesetzt.", Severity.Success);
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add($"Zurücksetzen fehlgeschlagen: {ex.Message}", Severity.Error);
+        }
+    }
+}
