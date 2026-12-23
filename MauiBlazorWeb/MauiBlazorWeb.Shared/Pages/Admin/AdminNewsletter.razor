@@ -114,6 +114,13 @@
                 <MudText Typo="Typo.subtitle2" Class="mb-2">
                     Empf&auml;nger (@Recipients.Count) &ndash; @SentCount gesendet, @FailedCount fehlgeschlagen
                 </MudText>
+                @if (Stats != null)
+                {
+                    <MudText Typo="Typo.caption" Color="Color.Secondary" Class="mb-2">
+                        @Stats.TotalPersons Personen (ohne Schwarze Liste): @Stats.WithoutEmail ohne E-Mail-Adresse,
+                        @Stats.DuplicateEmails mit doppelter Adresse &ndash; daher @Stats.UniqueEmails Empf&auml;nger.
+                    </MudText>
+                }
                 @if (IsLoading)
                 {
                     <MudProgressCircular Indeterminate="true" Size="Size.Small" />
@@ -208,6 +215,7 @@
     private string TestEmailAddress { get; set; } = string.Empty;
 
     private List<NewsletterRecipient> Recipients { get; set; } = new();
+    private NewsletterRecipientStats? Stats { get; set; }
     private bool IsLoading { get; set; } = true;
     private bool IsSending { get; set; }
     private bool IsSendingTest { get; set; }
@@ -238,6 +246,15 @@
         public bool HasSaveChickenDriveRequest { get; set; }
         public string SendState { get; set; } = "Pending";
         public string Error { get; set; } = string.Empty;
+    }
+
+    private class NewsletterRecipientStats
+    {
+        public int TotalPersons { get; set; }
+        public int WithEmail { get; set; }
+        public int WithoutEmail { get; set; }
+        public int UniqueEmails { get; set; }
+        public int DuplicateEmails { get; set; }
     }
 
     private class NewsletterRecipientDto
@@ -292,7 +309,10 @@
         {
             var recipientsTask = Http.GetFromJsonAsync<List<NewsletterRecipientDto>>("api/Newsletter/recipients");
             var statusTask = Http.GetFromJsonAsync<List<NewsletterSendStatusDto>>("api/Newsletter/status");
-            await Task.WhenAll(recipientsTask, statusTask);
+            var statsTask = Http.GetFromJsonAsync<NewsletterRecipientStats>("api/Newsletter/recipients/stats");
+            await Task.WhenAll(recipientsTask, statusTask, statsTask);
+
+            Stats = statsTask.Result;
 
             var statusByEmail = (statusTask.Result ?? new()).GroupBy(s => s.Email.ToLowerInvariant())
                 .ToDictionary(g => g.Key, g => g.First());

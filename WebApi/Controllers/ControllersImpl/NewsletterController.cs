@@ -16,6 +16,23 @@ namespace WebApi.Controllers.ControllersImpl
         public bool HasSaveChickenDriveRequest { get; set; }
     }
 
+    public class NewsletterRecipientStatsDto
+    {
+        /// <summary>All persons, excluding blacklisted ones.</summary>
+        public int TotalPersons { get; set; }
+
+        public int WithEmail { get; set; }
+
+        /// <summary>Persons without an email address (excluded from the recipients).</summary>
+        public int WithoutEmail { get; set; }
+
+        /// <summary>Unique email addresses = the actual recipient count.</summary>
+        public int UniqueEmails { get; set; }
+
+        /// <summary>Addresses shared by multiple persons (merged into one recipient).</summary>
+        public int DuplicateEmails { get; set; }
+    }
+
     public class NewsletterSendBatchRequest
     {
         public string Subject { get; set; } = string.Empty;
@@ -82,6 +99,29 @@ namespace WebApi.Controllers.ControllersImpl
         {
             var recipients = await GetNewsletterRecipientsAsync();
             return Ok(recipients);
+        }
+
+        [HttpGet("recipients/stats")]
+        public async Task<ActionResult<NewsletterRecipientStatsDto>> GetRecipientStats()
+        {
+            var persons = _db.Persons.Where(p => !p.IsBlacklisted);
+
+            var totalPersons = await persons.CountAsync();
+            var withEmail = await persons.CountAsync(p => p.Contact.Email != null && p.Contact.Email.Trim() != "");
+            var uniqueEmails = await persons
+                .Where(p => p.Contact.Email != null && p.Contact.Email.Trim() != "")
+                .Select(p => p.Contact.Email.Trim().ToLower())
+                .Distinct()
+                .CountAsync();
+
+            return Ok(new NewsletterRecipientStatsDto
+            {
+                TotalPersons = totalPersons,
+                WithEmail = withEmail,
+                WithoutEmail = totalPersons - withEmail,
+                UniqueEmails = uniqueEmails,
+                DuplicateEmails = withEmail - uniqueEmails
+            });
         }
 
         /// <summary>
