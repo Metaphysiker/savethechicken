@@ -12,7 +12,7 @@
     <MudText Typo="Typo.h3" Class="mb-4">Newsletter</MudText>
 
     <MudAlert Severity="Severity.Info" Dense="true" Class="my-4">
-        Empf&auml;nger: alle Personen, die eine Huhn-Rettung oder eine Fahrer-Anfrage gestellt haben (keine Betriebe).
+        Empf&auml;nger: alle Personen mit E-Mail-Adresse, ausgenommen schwarze Listen und Betriebe.
         Verwende <code>@("{anrede}")</code> f&uuml;r die pers&ouml;nliche Anrede (Liebe/r Vorname Nachname, sonst
         "Liebe H&uuml;hnerfreundinnen und H&uuml;hnerfreunde"), <code>@("{name}")</code> f&uuml;r den Namen
         und <code>@("{link}")</code> f&uuml;r den Link.
@@ -134,7 +134,7 @@
                                     {
                                         <em>(Huhn)</em>
                                     }
-                                    else
+                                    else if (recipient.HasSaveChickenDriveRequest)
                                     {
                                         <em>(Fahrer)</em>
                                     }

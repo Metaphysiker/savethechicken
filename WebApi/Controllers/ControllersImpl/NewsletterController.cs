@@ -74,8 +74,8 @@ namespace WebApi.Controllers.ControllersImpl
         }
 
         /// <summary>
-        /// All persons who submitted a save chicken request or a driver request,
-        /// with a non-empty email and not blacklisted. Farms are a separate entity and are not included.
+        /// All persons with a non-empty email, except blacklisted persons.
+        /// Farms are a separate entity and are not included.
         /// </summary>
         [HttpGet("recipients")]
         public async Task<ActionResult<List<NewsletterRecipientDto>>> GetRecipients()
@@ -243,7 +243,6 @@ namespace WebApi.Controllers.ControllersImpl
             var names = await _db.Persons
                 .Include(p => p.Contact)
                 .Where(p => !p.IsBlacklisted)
-                .Where(p => p.SaveChickenRequests.Any() || p.SaveChickenDriveRequests.Any())
                 .Where(p => p.Contact.Email != "")
                 .Select(p => new { p.Contact.Email, p.Contact.FirstName, p.Contact.LastName })
                 .ToListAsync();
@@ -304,7 +303,6 @@ namespace WebApi.Controllers.ControllersImpl
                 .Include(p => p.SaveChickenRequests)
                 .Include(p => p.SaveChickenDriveRequests)
                 .Where(p => !p.IsBlacklisted)
-                .Where(p => p.SaveChickenRequests.Any() || p.SaveChickenDriveRequests.Any())
                 .ToListAsync();
 
             return persons
